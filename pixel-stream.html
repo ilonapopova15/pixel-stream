@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+
+<html lang="ru">
+
+<head>
+
+<meta charset="UTF-8">
+
+<title>Pixel Chat People</title>
+
+<style>
+
+  html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
+
+  canvas { display: block; }
+
+</style>
+
+</head>
+
+<body>
+
+<canvas id="scene"></canvas>
+
+<script>
+
+/* ================== НАСТРОЙКИ ================== */
+
+const CHANNEL   = "white_angeel"; // ник на Twitch, без #
+
+const SCALE     = 4;       // размер пикселя человечка
+
+const GROUND    = 0.97;    // доля высоты экрана, где бегает пол
+
+const MAX_PEOPLE = 30;     // максимум человечков на экране
+
+const LEAVE_AFTER = 90;    // сек тишины — человечек уходит
+
+const BUBBLE_TIME = 7000;  // мс жизни облачка (минимум)
+
+const BUBBLE_PER_CHAR = 45; // мс на каждый символ сообщения
+
+ 
+
+/* ================== ХОЛСТ ================== */
+
+const cv = document.getElementById("scene");
+
+const ctx = cv.getContext("2d");
+
+function resize() {
+
+  cv.width = window.innerWidth;
+
+  cv.height = window.innerHeight;
+
+}
+
+window.addEventListener("resize", resize);
+
+resize();
+
+ 
+
+/* ================== ЧЕЛОВЕЧКИ ================== */
+
+const P = 8, H = 14; // ширина/высота спрайта в «пикселях»
+
+const WALK_SPEED = 0.35; // пикселей спрайта за кадр
+
+ 
+
+// Палитры одежды и волос
+
+const SKIN   = ["#f6d7b0","#eab88f","#c68863","#8d5a3a","#5c3a24","#f2c197"];
+
+const HAIRC  = ["#2b2117","#4a2c17","#7b4a20","#b8863b","#d9c46b","#c94141","#3d6fb8","#6b3fa0","#3c8a4c","#e0e0e0"];
+
+const SHIRTC = ["#e74c3c","#3498db","#2ecc71","#f1c40f","#9b59b6","#e67e22","#1abc9c","#fd79a8","#95a5a6","#f78fb3","#6a89cc","#b8e994"];
+
+const PANTSC = ["#2c3e50","#34495e","#5d4037","#4a69bd","#6d4c41","#1e272e","#8d6e63"];
+
+const SHOESC = ["#222222","#555555","#8b3a3a","#2f3b52"];
+
+ 
+
+function pick(a){ return a[Math.floor(Math.random()*a.length)]; }
+
+ 
+
+class Person {
+
+  constructor(name, color) {
+
+    this.name = name;
+
+    this.nameColor = color || "#ffffff";
+
+    this.skin = pick(SKIN);
+
+    this.hair = pick(HAIRC);
+
+    this.shirt = pick(SHIRTC);
+
+    this.pants = pick(PANTSC);
+
+    this.shoes = pick(SHOES_Y());
+
+    this.x = Math.random() * (cv.width - P * SCALE);
+
+    this.dir = Math.random() < 0.5 ? -1 : 1;
+
+    this.frame = 0;
+
+    this.anim = 0;
+
+    this.bubble = null; // {text, until}
+
+    this.lastSeen = performance.now();
+
+    this.scale = SCALE * (0.85 + Math.random() * 0.35);
+
+    // не выходит за экран
+
+    const w = P * this.scale;
+
+    if (this.x > cv.width - w) this.x = Math.random() * (cv.width - w);
+
+  }
+
+  say(text) {
+
+    this.lastSeen = performance.now();
+
+    const maxPx = cv.width * 0.35 / (SCALE * 0.9);
+
+    let t = text;
+
+    if (t.length > 60) t = t.slice(0, 59) + "…";
+
+    const dur = Math.min(15000, BUBBLE_TIME + t.length * BUBBLE_PER_CHAR);
+
+    this.bubble = { text: t, until: performance.now() + dur };
+
+    // если далеко от центра — развернёмся к зрителю
+
+    if (Math.random() < 0.3) this.dir *= -1;
+
+  }
+
+  update(dt) {
+
+    this.anim += dt;
+
+    if (this.anim > 160) { this.anim = 0; this.frame = (this.frame + 1) % 4; }
+
+    // редкие передышки
+
+    if (Math.random() < 0.003) this.dir = 0;
+
+    if (this.dir === 0 && Math.random() < 0.01) this.dir = Math.random() < 0.5 ? -1 : 1;
+
+    this.x += this.dir * WALK_SPEED * dt / 16;
+
+    const w = P * this.scale;
+
+    if (this.x < 0) { this.x = 0; this.dir = 1; }
+
+    if (this.x > cv.width - w) { this.x = cv.width - w; this.dir = -1; }
+
+  }
+
+  draw() {
+
+    const s = this.scale;
+
+    const groundY = cv.height * GROUND;
+
+    const px = Math.round(this.x), py = Math.round(groundY - H * s);
+
+    ctx.save();
+
+    ctx.translate(px, py);
+
+    ctx.scale(s, s);
+
+    if (this.dir < 0) { ctx.translate(P, 0); ctx.scale(-1, 1); }
+
+    drawSprite(this, this.frame);
+
+    ctx.restore();
+
+    // имя и облачко
+
+    if (this.bubble && performance.now() < this.bubble.until) {
+
+      drawBubble(this, px + P * s / 2, py);
+
+    } else if (this.bubble) {
+
+      this.bubble = null;
+
+    } else if (this.dir === 0) {
+
+      // имя видно, когда человечек стоит
+
+      drawName(this, px + P * s / 2, py - 4);
+
+    }
+
+  }
+
+}
+
+function SHOES_Y(){ return ["#222222","#555555","#8b3a3a","#2f3b52"]; }
+
+ 
+
+/* --- Спрайт: 8×14, ноги анимируются кадрами 0..3 --- */
+
+function drawSprite(p, f) {
+
+  const set = (x, y, c) => { ctx.fillStyle = c; ctx.fillRect(x, y, 1, 1); };
+
+  // волосы
+
+  for (let x = 1; x <= 6; x++) set(x, 0, p.hair);
+
+  set(1, 1, p.hair); set(6, 1, p.hair);
+
+  // голова
+
+  for (let x = 1; x <= 6; x++) for (let y = 2; y <= 5; y++) set(x, y, p.skin);
+
+  // глаза (смотрят по направлению)
+
+  set(3, 3, "#1b1b1b"); set(5, 3, "#1b1b1b");
+
+  // рубашка
+
+  for (let x = 1; x <= 6; x++) for (let y = 6; y <= 9; y++) set(x, y, p.shirt);
+
+  // руки — махают при ходьбе
+
+  set(0, 6 + (f % 2), p.skin); set(7, 6 + ((f + 1) % 2), p.skin);
+
+  // штаны
+
+  for (let x = 2; x <= 5; x++) for (let y = 10; y <= 12; y++) set(x, y, p.pants);
+
+  // ноги-анимация
+
+  if (f === 0)      { set(2, 13, p.shoes); set(5, 13, p.shoes); }
+
+  else if (f === 1) { set(1, 13, p.shoes); set(5, 13, p.shoes); set(2, 12, p.pants); }
+
+  else if (f === 2) { set(2, 13, p.shoes); set(5, 13, p.shoes); }
+
+  else              { set(2, 13, p.shoes); set(6, 13, p.shoes); set(5, 12, p.pants); }
+
+}
+
+ 
+
+function drawName(p, cx, topY) {
+
+  ctx.save();
+
+  ctx.font = `${Math.round(11 * SCALE / 4)}px "Press Start 2P", monospace, sans-serif`;
+
+  ctx.textAlign = "center";
+
+  const y = topY - 6;
+
+  ctx.fillStyle = "rgba(0,0,0,0.6)";
+
+  const tw = ctx.measureText(p.name).width;
+
+  ctx.fillRect(cx - tw / 2 - 4, y - 12, tw + 8, 16);
+
+  ctx.fillStyle = p.nameColor;
+
+  ctx.fillText(p.name, cx, y);
+
+  ctx.restore();
+
+}
+
+ 
+
+function drawBubble(p, cx, topY) {
+
+  const s = SCALE;
+
+  ctx.save();
+
+  const lines = wrap(p.bubble.text, 24);
+
+  const fs = Math.round(11 * s / 4);
+
+  ctx.font = `${fs}px monospace`;
+
+  const lw = Math.max(...lines.map(l => ctx.measureText(l).width));
+
+  const bw = lw + fs, bh = lines.length * (fs + 3) + fs;
+
+  const bx = Math.min(Math.max(cx - bw / 2, 4), cv.width - bw - 4);
+
+  const by = Math.max(topY - bh - 10 * s / 4, 4);
+
+  // облачко
+
+  ctx.fillStyle = "rgba(255,255,255,0.96)";
+
+  roundRect(bx, by, bw, bh, 6);
+
+  // хвостик
+
+  ctx.beginPath();
+
+  ctx.moveTo(Math.min(Math.max(cx - 5, bx + 6), bx + bw - 16), by + bh);
+
+  ctx.lineTo(Math.min(Math.max(cx + 5, bx + 16), bx + bw - 6), by + bh);
+
+  ctx.lineTo(Math.min(Math.max(cx, bx + 6), bx + bw - 11), by + bh + 7);
+
+  ctx.fill();
+
+  // текст
+
+  ctx.fillStyle = "#1c1c1c";
+
+  ctx.textAlign = "left";
+
+  lines.forEach((l, i) => ctx.fillText(l, bx + fs / 2, by + fs * (i + 1) + 2));
+
+  ctx.restore();
+
+}
+
+function roundRect(x, y, w, h, r) {
+
+  ctx.beginPath();
+
+  ctx.moveTo(x + r, y);
+
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+
+  ctx.arcTo(x, y + h, x, y, r);
+
+  ctx.arcTo(x, y, x + w, y, r);
+
+  ctx.fill();
+
+}
+
+function wrap(text, max) {
+
+  const words = text.split(" ");
+
+  const lines = [];
+
+  let cur = "";
+
+  for (const w of words) {
+
+    if ((cur + " " + w).trim().length > max && cur) { lines.push(cur.trim()); cur = w; }
+
+    else cur = (cur + " " + w).trim();
+
+  }
+
+  if (cur) lines.push(cur);
+
+  return lines;
+
+}
+
+ 
+
+/* ================== ЧАТ TWITCH ================== */
+
+const people = new Map();
+
+function spawnOrPoke(name, color, text) {
+
+  let p = people.get(name.toLowerCase());
+
+  if (!p) {
+
+    if (people.size >= MAX_PEOPLE) {
+
+      // выгнать самого молчаливого
+
+      let oldest = null;
+
+      for (const [, v] of people) if (!oldest || v.lastSeen < oldest.lastSeen) oldest = v;
+
+      if (oldest) people.delete(oldest.name.toLowerCase());
+
+    }
+
+    p = new Person(name, color);
+
+    people.set(name.toLowerCase(), p);
+
+  }
+
+  p.say(text);
+
+}
+
+ 
+
+let ws;
+
+function connect() {
+
+  ws = new WebSocket("wss://irc-ws.chat.twitch.tv:443");
+
+  ws.onopen = () => {
+
+    ws.send("CAP REQ :twitch.tv/tags");
+
+    ws.send("PASS SCHMOOPIIE");
+
+    ws.send("NICK justinfan" + Math.floor(Math.random() * 100000));
+
+    ws.send("JOIN #" + CHANNEL);
+
+  };
+
+  ws.onmessage = (e) => {
+
+    e.data.split("\r\n").forEach(handleLine);
+
+  };
+
+  ws.onclose = () => setTimeout(connect, 3000);
+
+}
+
+function handleLine(line) {
+
+  if (!line) return;
+
+  if (line.startsWith("PING")) { ws.send("PONG :tmi.twitch.tv"); return; }
+
+  const priv = line.match(/PRIVMSG #\w+ :(.+)$/);
+
+  if (!priv) return;
+
+  // теги: display-name и color
+
+  const dn = line.match(/display-name=([^;]*)/);
+
+  const col = line.match(/color=([^;]*)/);
+
+  const nick = (dn && dn[1]) || line.match(/:(\w+)!/)[1];
+
+  let text = priv[1].replace(/\s+$/, "");
+
+  // убрать mention и эмодзи-обфускацию юникодных тегов Twitch (U+E000)
+
+  text = text.replace(/[\uE000-\uE8FF]/g, "");
+
+  if (!text) return;
+
+  const color = col && col[1] && col[1] !== "" ? col[1] : null;
+
+  spawnOrPoke(nick, color, text);
+
+}
+
+if (CHANNEL && CHANNEL !== "white_angeel") connect();
+
+else console.warn("Укажи свой канал в CHANNEL в начале файла!");
+
+ 
+
+/* ================== ЦИКЛ ================== */
+
+let last = performance.now();
+
+function loop(now) {
+
+  const dt = Math.min(50, now - last);
+
+  last = now;
+
+  ctx.clearRect(0, 0, cv.width, cv.height);
+
+  for (const [key, p] of people) {
+
+    if (now - p.lastSeen > LEAVE_AFTER * 1000) people.delete(key);
+
+    else { p.update(dt); p.draw(); }
+
+  }
+
+  requestAnimationFrame(loop);
+
+}
+
+requ
+
