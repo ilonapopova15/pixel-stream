@@ -1,511 +1,411 @@
+
 <!DOCTYPE html>
-
 <html lang="ru">
-
 <head>
-
 <meta charset="UTF-8">
-
 <title>Pixel Chat People</title>
-
 <style>
-
   html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
-
   canvas { display: block; }
-
 </style>
-
 </head>
-
 <body>
-
 <canvas id="scene"></canvas>
-
 <script>
-
+ 
 /* ================== НАСТРОЙКИ ================== */
-
 const CHANNEL   = "white_angeel"; // ник на Twitch, без #
-
+ 
 const SCALE     = 4;       // размер пикселя человечка
-
 const GROUND    = 0.97;    // доля высоты экрана, где бегает пол
-
 const MAX_PEOPLE = 30;     // максимум человечков на экране
-
 const LEAVE_AFTER = 90;    // сек тишины — человечек уходит
-
 const BUBBLE_TIME = 7000;  // мс жизни облачка (минимум)
-
 const BUBBLE_PER_CHAR = 45; // мс на каждый символ сообщения
-
+const CMD_COOLDOWN = 1000; // мс пауза между командами одного зрителя
  
-
+const JUMP_V = -0.45;      // стартовая скорость прыжка (px/мс)
+const GRAV   = 0.0011;     // гравитация (px/мс²)
+const SNOWBALL_T = 700;    // время полёта снежка (мс)
+const DANCE_TIME = 5000;   // сколько длится танец (мс)
+ 
 /* ================== ХОЛСТ ================== */
-
 const cv = document.getElementById("scene");
-
 const ctx = cv.getContext("2d");
-
 function resize() {
-
   cv.width = window.innerWidth;
-
   cv.height = window.innerHeight;
-
 }
-
 window.addEventListener("resize", resize);
-
 resize();
-
  
-
 /* ================== ЧЕЛОВЕЧКИ ================== */
-
 const P = 8, H = 14; // ширина/высота спрайта в «пикселях»
-
 const WALK_SPEED = 0.35; // пикселей спрайта за кадр
-
  
-
 // Палитры одежды и волос
-
 const SKIN   = ["#f6d7b0","#eab88f","#c68863","#8d5a3a","#5c3a24","#f2c197"];
-
 const HAIRC  = ["#2b2117","#4a2c17","#7b4a20","#b8863b","#d9c46b","#c94141","#3d6fb8","#6b3fa0","#3c8a4c","#e0e0e0"];
-
 const SHIRTC = ["#e74c3c","#3498db","#2ecc71","#f1c40f","#9b59b6","#e67e22","#1abc9c","#fd79a8","#95a5a6","#f78fb3","#6a89cc","#b8e994"];
-
 const PANTSC = ["#2c3e50","#34495e","#5d4037","#4a69bd","#6d4c41","#1e272e","#8d6e63"];
-
 const SHOESC = ["#222222","#555555","#8b3a3a","#2f3b52"];
-
+const OUCH   = ["Ай!","Брр!","Ой!","Эх!","Ну и снежок!"];
+const NOTES  = ["#f78fb3","#6a89cc","#f1c40f","#2ecc71","#9b59b6","#e67e22"];
  
-
 function pick(a){ return a[Math.floor(Math.random()*a.length)]; }
-
  
-
 class Person {
-
   constructor(name, color) {
-
     this.name = name;
-
     this.nameColor = color || "#ffffff";
-
     this.skin = pick(SKIN);
-
     this.hair = pick(HAIRC);
-
     this.shirt = pick(SHIRTC);
-
     this.pants = pick(PANTSC);
-
-    this.shoes = pick(SHOES_Y());
-
+    this.shoes = pick(SHOESC);
     this.x = Math.random() * (cv.width - P * SCALE);
-
     this.dir = Math.random() < 0.5 ? -1 : 1;
-
     this.frame = 0;
-
     this.anim = 0;
-
-    this.bubble = null; // {text, until}
-
+    this.bubble = null;
     this.lastSeen = performance.now();
-
+    this.lastCmd = 0;
+    this.jumpY = 0;   // высота прыжка (отрицательное — в воздухе)
+    this.vy = 0;      // вертикальная скорость
+    this.stunUntil = 0;
+    this.danceUntil = 0;
+    this.dancing = false;
+    this.danceArm = 0;   // какая рука поднята (0/1)
+    this.bob = 0;        // подпрыгивание в танце
+    this.lastNote = 0;
     this.scale = SCALE * (0.85 + Math.random() * 0.35);
-
-    // не выходит за экран
-
     const w = P * this.scale;
-
     if (this.x > cv.width - w) this.x = Math.random() * (cv.width - w);
-
   }
-
+ 
   say(text) {
-
     this.lastSeen = performance.now();
-
-    const maxPx = cv.width * 0.35 / (SCALE * 0.9);
-
     let t = text;
-
     if (t.length > 60) t = t.slice(0, 59) + "…";
-
     const dur = Math.min(15000, BUBBLE_TIME + t.length * BUBBLE_PER_CHAR);
-
     this.bubble = { text: t, until: performance.now() + dur };
-
-    // если далеко от центра — развернёмся к зрителю
-
     if (Math.random() < 0.3) this.dir *= -1;
-
   }
-
-  update(dt) {
-
-    this.anim += dt;
-
-    if (this.anim > 160) { this.anim = 0; this.frame = (this.frame + 1) % 4; }
-
-    // редкие передышки
-
-    if (Math.random() < 0.003) this.dir = 0;
-
-    if (this.dir === 0 && Math.random() < 0.01) this.dir = Math.random() < 0.5 ? -1 : 1;
-
-    this.x += this.dir * WALK_SPEED * dt / 16;
-
-    const w = P * this.scale;
-
-    if (this.x < 0) { this.x = 0; this.dir = 1; }
-
-    if (this.x > cv.width - w) { this.x = cv.width - w; this.dir = -1; }
-
+ 
+  doJump() {
+    if (this.jumpY === 0) this.vy = JUMP_V;
   }
-
+ 
+  doDance(now) {
+    this.danceUntil = now + DANCE_TIME;
+    this.dir = 0;
+  }
+ 
+  headX() { return this.x + P * this.scale / 2; }
+  headY() { return cv.height * GROUND - H * this.scale * 1.1; }
+ 
+  update(dt, now) {
+    this.dancing = now < this.danceUntil;
+ 
+    if (this.dancing) {
+      // танец: стоим на месте, машем руками и подпрыгиваем
+      this.dir = 0;
+      this.danceArm = Math.floor(now / 160) % 2;
+      this.frame = Math.floor(now / 160) % 4;
+      this.bob = (Math.floor(now / 150) % 2) ? -0.45 : 0;
+      // нотки взлетают над головой
+      if (now - this.lastNote > 350) {
+        this.lastNote = now;
+        notes.push({
+          x: this.headX() + (Math.random() * 30 - 15),
+          y: this.headY(),
+          start: now,
+          color: pick(NOTES),
+          dx: Math.random() * 0.03 - 0.015
+        });
+      }
+    } else {
+      this.bob = 0;
+      this.anim += dt;
+      if (this.anim > 160) { this.anim = 0; this.frame = (this.frame + 1) % 4; }
+      if (now < this.stunUntil) {
+        this.dir = 0; // оглушён снежком — стоит
+      } else {
+        if (Math.random() < 0.003) this.dir = 0;
+        if (this.dir === 0 && Math.random() < 0.01) this.dir = Math.random() < 0.5 ? -1 : 1;
+      }
+      this.x += this.dir * WALK_SPEED * dt / 16;
+      const w = P * this.scale;
+      if (this.x < 0) { this.x = 0; this.dir = 1; }
+      if (this.x > cv.width - w) { this.x = cv.width - w; this.dir = -1; }
+    }
+ 
+    // физика прыжка
+    if (this.vy !== 0 || this.jumpY < 0) {
+      this.vy += GRAV * dt;
+      this.jumpY += this.vy * dt;
+      if (this.jumpY >= 0) { this.jumpY = 0; this.vy = 0; }
+    }
+  }
+ 
   draw() {
-
     const s = this.scale;
-
     const groundY = cv.height * GROUND;
-
-    const px = Math.round(this.x), py = Math.round(groundY - H * s);
-
+    const px = Math.round(this.x);
+    const py = Math.round(groundY - H * s) + Math.round(this.jumpY + this.bob * s);
     ctx.save();
-
     ctx.translate(px, py);
-
     ctx.scale(s, s);
-
     if (this.dir < 0) { ctx.translate(P, 0); ctx.scale(-1, 1); }
-
     drawSprite(this, this.frame);
-
     ctx.restore();
-
-    // имя и облачко
-
+ 
     if (this.bubble && performance.now() < this.bubble.until) {
-
       drawBubble(this, px + P * s / 2, py);
-
     } else if (this.bubble) {
-
       this.bubble = null;
-
     } else if (this.dir === 0) {
-
-      // имя видно, когда человечек стоит
-
       drawName(this, px + P * s / 2, py - 4);
-
     }
-
   }
-
 }
-
-function SHOES_Y(){ return ["#222222","#555555","#8b3a3a","#2f3b52"]; }
-
  
-
 /* --- Спрайт: 8×14, ноги анимируются кадрами 0..3 --- */
-
 function drawSprite(p, f) {
-
   const set = (x, y, c) => { ctx.fillStyle = c; ctx.fillRect(x, y, 1, 1); };
-
-  // волосы
-
   for (let x = 1; x <= 6; x++) set(x, 0, p.hair);
-
   set(1, 1, p.hair); set(6, 1, p.hair);
-
-  // голова
-
   for (let x = 1; x <= 6; x++) for (let y = 2; y <= 5; y++) set(x, y, p.skin);
-
-  // глаза (смотрят по направлению)
-
   set(3, 3, "#1b1b1b"); set(5, 3, "#1b1b1b");
-
-  // рубашка
-
   for (let x = 1; x <= 6; x++) for (let y = 6; y <= 9; y++) set(x, y, p.shirt);
-
-  // руки — махают при ходьбе
-
-  set(0, 6 + (f % 2), p.skin); set(7, 6 + ((f + 1) % 2), p.skin);
-
-  // штаны
-
   for (let x = 2; x <= 5; x++) for (let y = 10; y <= 12; y++) set(x, y, p.pants);
-
-  // ноги-анимация
-
-  if (f === 0)      { set(2, 13, p.shoes); set(5, 13, p.shoes); }
-
-  else if (f === 1) { set(1, 13, p.shoes); set(5, 13, p.shoes); set(2, 12, p.pants); }
-
-  else if (f === 2) { set(2, 13, p.shoes); set(5, 13, p.shoes); }
-
-  else              { set(2, 13, p.shoes); set(6, 13, p.shoes); set(5, 12, p.pants); }
-
-}
-
  
-
+  if (p.dancing) {
+    // танец: руки вверх по очереди, ноги топают в ритме
+    if (p.danceArm === 0) { set(0, 4, p.skin); set(7, 7, p.skin); }
+    else                  { set(0, 7, p.skin); set(7, 4, p.skin); }
+    if (f % 2 === 0) { set(2, 13, p.shoes); set(5, 13, p.shoes); }
+    else             { set(1, 13, p.shoes); set(6, 13, p.shoes); }
+  } else {
+    // обычная ходьба: руки махают при ходьбе
+    set(0, 6 + (f % 2), p.skin); set(7, 6 + ((f + 1) % 2), p.skin);
+    if (f === 0)      { set(2, 13, p.shoes); set(5, 13, p.shoes); }
+    else if (f === 1) { set(1, 13, p.shoes); set(5, 13, p.shoes); set(2, 12, p.pants); }
+    else if (f === 2) { set(2, 13, p.shoes); set(5, 13, p.shoes); }
+    else              { set(2, 13, p.shoes); set(6, 13, p.shoes); set(5, 12, p.pants); }
+  }
+}
+ 
 function drawName(p, cx, topY) {
-
   ctx.save();
-
-  ctx.font = `${Math.round(11 * SCALE / 4)}px "Press Start 2P", monospace, sans-serif`;
-
+  ctx.font = `${Math.round(11 * SCALE / 4)}px monospace, sans-serif`;
   ctx.textAlign = "center";
-
   const y = topY - 6;
-
   ctx.fillStyle = "rgba(0,0,0,0.6)";
-
   const tw = ctx.measureText(p.name).width;
-
   ctx.fillRect(cx - tw / 2 - 4, y - 12, tw + 8, 16);
-
   ctx.fillStyle = p.nameColor;
-
   ctx.fillText(p.name, cx, y);
-
   ctx.restore();
-
 }
-
  
-
 function drawBubble(p, cx, topY) {
-
   const s = SCALE;
-
   ctx.save();
-
   const lines = wrap(p.bubble.text, 24);
-
   const fs = Math.round(11 * s / 4);
-
   ctx.font = `${fs}px monospace`;
-
   const lw = Math.max(...lines.map(l => ctx.measureText(l).width));
-
   const bw = lw + fs, bh = lines.length * (fs + 3) + fs;
-
   const bx = Math.min(Math.max(cx - bw / 2, 4), cv.width - bw - 4);
-
   const by = Math.max(topY - bh - 10 * s / 4, 4);
-
-  // облачко
-
   ctx.fillStyle = "rgba(255,255,255,0.96)";
-
   roundRect(bx, by, bw, bh, 6);
-
-  // хвостик
-
   ctx.beginPath();
-
   ctx.moveTo(Math.min(Math.max(cx - 5, bx + 6), bx + bw - 16), by + bh);
-
   ctx.lineTo(Math.min(Math.max(cx + 5, bx + 16), bx + bw - 6), by + bh);
-
   ctx.lineTo(Math.min(Math.max(cx, bx + 6), bx + bw - 11), by + bh + 7);
-
   ctx.fill();
-
-  // текст
-
   ctx.fillStyle = "#1c1c1c";
-
   ctx.textAlign = "left";
-
   lines.forEach((l, i) => ctx.fillText(l, bx + fs / 2, by + fs * (i + 1) + 2));
-
   ctx.restore();
-
 }
-
+ 
 function roundRect(x, y, w, h, r) {
-
   ctx.beginPath();
-
   ctx.moveTo(x + r, y);
-
   ctx.arcTo(x + w, y, x + w, y + h, r);
-
   ctx.arcTo(x + w, y + h, x, y + h, r);
-
   ctx.arcTo(x, y + h, x, y, r);
-
   ctx.arcTo(x, y, x + w, y, r);
-
   ctx.fill();
-
 }
-
+ 
 function wrap(text, max) {
-
   const words = text.split(" ");
-
   const lines = [];
-
   let cur = "";
-
   for (const w of words) {
-
     if ((cur + " " + w).trim().length > max && cur) { lines.push(cur.trim()); cur = w; }
-
     else cur = (cur + " " + w).trim();
-
   }
-
   if (cur) lines.push(cur);
-
   return lines;
-
 }
-
  
-
 /* ================== ЧАТ TWITCH ================== */
-
 const people = new Map();
-
+const snowballs = [];
+const splats = [];
+const notes = [];
+ 
 function spawnOrPoke(name, color, text) {
-
   let p = people.get(name.toLowerCase());
-
   if (!p) {
-
     if (people.size >= MAX_PEOPLE) {
-
-      // выгнать самого молчаливого
-
       let oldest = null;
-
       for (const [, v] of people) if (!oldest || v.lastSeen < oldest.lastSeen) oldest = v;
-
       if (oldest) people.delete(oldest.name.toLowerCase());
-
     }
-
     p = new Person(name, color);
-
     people.set(name.toLowerCase(), p);
-
   }
-
-  p.say(text);
-
+  p.lastSeen = performance.now();
+  if (text) p.say(text);
+  return p;
 }
-
  
-
+function throwSnow(thrower) {
+  const others = [...people.values()].filter(v => v !== thrower);
+  const target = others.length ? pick(others) : thrower; // если один — снежок себе на голову
+  const now = performance.now();
+  snowballs.push({
+    thrower,
+    target,
+    sx: thrower.headX(),
+    sy: thrower.headY(),
+    start: now
+  });
+}
+ 
+function tryCmd(p, action) {
+  const now = performance.now();
+  if (now - p.lastCmd < CMD_COOLDOWN) return;
+  p.lastCmd = now;
+  action(now);
+}
+ 
 let ws;
-
 function connect() {
-
   ws = new WebSocket("wss://irc-ws.chat.twitch.tv:443");
-
   ws.onopen = () => {
-
     ws.send("CAP REQ :twitch.tv/tags");
-
     ws.send("PASS SCHMOOPIIE");
-
     ws.send("NICK justinfan" + Math.floor(Math.random() * 100000));
-
     ws.send("JOIN #" + CHANNEL);
-
   };
-
   ws.onmessage = (e) => {
-
     e.data.split("\r\n").forEach(handleLine);
-
   };
-
   ws.onclose = () => setTimeout(connect, 3000);
-
 }
-
-function handleLine(line) {
-
-  if (!line) return;
-
-  if (line.startsWith("PING")) { ws.send("PONG :tmi.twitch.tv"); return; }
-
-  const priv = line.match(/PRIVMSG #\w+ :(.+)$/);
-
-  if (!priv) return;
-
-  // теги: display-name и color
-
-  const dn = line.match(/display-name=([^;]*)/);
-
-  const col = line.match(/color=([^;]*)/);
-
-  const nick = (dn && dn[1]) || line.match(/:(\w+)!/)[1];
-
-  let text = priv[1].replace(/\s+$/, "");
-
-  // убрать mention и эмодзи-обфускацию юникодных тегов Twitch (U+E000)
-
-  text = text.replace(/[\uE000-\uE8FF]/g, "");
-
-  if (!text) return;
-
-  const color = col && col[1] && col[1] !== "" ? col[1] : null;
-
-  spawnOrPoke(nick, color, text);
-
-}
-
-if (CHANNEL) connect();
-
-if (CHANNEL) connect ();
-
  
-
+function handleLine(line) {
+  if (!line) return;
+  if (line.startsWith("PING")) { ws.send("PONG :tmi.twitch.tv"); return; }
+  const priv = line.match(/PRIVMSG #\w+ :(.+)$/);
+  if (!priv) return;
+  const dn = line.match(/display-name=([^;]*)/);
+  const col = line.match(/color=([^;]*)/);
+  const nickMatch = line.match(/:(\w+)!/);
+  const nick = (dn && dn[1]) || (nickMatch && nickMatch[1]);
+  if (!nick) return;
+  let text = priv[1].replace(/\s+$/, "");
+  text = text.replace(/[\uE000-\uE8FF]/g, "");
+  if (!text) return;
+  const color = col && col[1] && col[1] !== "" ? col[1] : null;
+ 
+  const lower = text.trim().toLowerCase();
+  const p = spawnOrPoke(nick, color, null);
+ 
+  if (lower.startsWith("!прыжок")) { tryCmd(p, () => p.doJump()); return; }
+  if (lower.startsWith("!снежок")) { tryCmd(p, () => throwSnow(p)); return; }
+  if (lower.startsWith("!танец"))  { tryCmd(p, (now) => p.doDance(now)); return; }
+ 
+  p.say(text.trim());
+}
+ 
+if (CHANNEL) connect();
+ 
 /* ================== ЦИКЛ ================== */
-
 let last = performance.now();
-
 function loop(now) {
-
   const dt = Math.min(50, now - last);
-
   last = now;
-
   ctx.clearRect(0, 0, cv.width, cv.height);
-
+ 
+  // человечки
   for (const [key, p] of people) {
-
     if (now - p.lastSeen > LEAVE_AFTER * 1000) people.delete(key);
-
-    else { p.update(dt); p.draw(); }
-
+    else { p.update(dt, now); p.draw(); }
   }
-
+ 
+  // снежки в полёте
+  for (let i = snowballs.length - 1; i >= 0; i--) {
+    const sb = snowballs[i];
+    const k = (now - sb.start) / SNOWBALL_T;
+    if (k >= 1) {
+      const hx = sb.target.headX();
+      const hy = sb.target.headY();
+      splats.push({ x: hx, y: hy, start: now });
+      sb.target.stunUntil = now + 700;
+      sb.target.say(pick(OUCH));
+      snowballs.splice(i, 1);
+      continue;
+    }
+    const tx = sb.target.headX();
+    const ty = sb.target.headY();
+    const x = sb.sx + (tx - sb.sx) * k;
+    const y = sb.sy + (ty - sb.sy) * k - 130 * 4 * k * (1 - k); // дуга полёта
+    ctx.beginPath();
+    ctx.arc(x, y, 5, 0, Math.PI * 2);
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "#9fc5e8";
+    ctx.stroke();
+  }
+ 
+  // всплески снега
+  for (let i = splats.length - 1; i >= 0; i--) {
+    const sp = splats[i];
+    const k = (now - sp.start) / 400;
+    if (k >= 1) { splats.splice(i, 1); continue; }
+    ctx.beginPath();
+    ctx.arc(sp.x, sp.y, 5 + 16 * k, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(255,255,255,${0.8 * (1 - k)})`;
+    ctx.fill();
+  }
+ 
+  // нотки над танцующими
+  for (let i = notes.length - 1; i >= 0; i--) {
+    const n = notes[i];
+    const k = (now - n.start) / 900;
+    if (k >= 1) { notes.splice(i, 1); continue; }
+    ctx.save();
+    ctx.font = `${Math.round(SCALE * 4)}px sans-serif`;
+    ctx.fillStyle = n.color;
+    ctx.globalAlpha = 1 - k;
+    ctx.fillText("♪", n.x + n.dx * (now - n.start), n.y - k * 40);
+    ctx.restore();
+  }
+ 
   requestAnimationFrame(loop);
-
 }
 requestAnimationFrame(loop);
+ 
 </script>
 </body>
 </html>
-
 
